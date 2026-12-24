@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 // AI tools over the payload's packet capture (third_party/spyglass, ported from
 // github.com/EndstoneMC/spyglass). They read its live capture files through
 // tools/packetlog/packetlog.exe, which also decodes fields with gophertunnel.
@@ -32,5 +34,8 @@ Result pack_cache(std::vector<std::pair<std::string, std::string>> flags);
 // Named marks: start records the newest packet number, stop returns the packets after it.
 Result session_start(const std::string& name);
 Result session_stop(const std::string& name, std::vector<std::pair<std::string, std::string>> flags);
+
+// Summary of the open and last ModalForm seen on the packet hook ("available" false without it).
+nlohmann::json modal_form_summary();
 
 } // namespace packets

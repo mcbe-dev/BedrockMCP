@@ -127,6 +127,18 @@ target_compile_definitions(bedrock_mcp PRIVATE BEDROCK_MCP_VERSION="${BEDROCK_MC
 add_executable(bedrock_mcp_injector src/injector/main.cpp)
 target_link_libraries(bedrock_mcp_injector PRIVATE advapi32)
 
+# Optional isolated multi-instance launcher & AppData redirect DLL (ported from NEL's NelAiInstance).
+option(BEDROCK_MCP_BUILD_MULTI_INSTANCE "Build isolated multi-instance launcher and redirect DLL" ON)
+if(BEDROCK_MCP_BUILD_MULTI_INSTANCE)
+    add_library(bedrock_mcp_instance_redirect SHARED src/multi_instance/redirect.cpp)
+    target_include_directories(bedrock_mcp_instance_redirect PRIVATE ${minhook_SOURCE_DIR}/include)
+    target_link_libraries(bedrock_mcp_instance_redirect PRIVATE minhook shell32 ole32)
+    target_compile_definitions(bedrock_mcp_instance_redirect PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+
+    add_executable(bedrock_mcp_instance_launch src/multi_instance/launch.cpp)
+    target_compile_definitions(bedrock_mcp_instance_launch PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+endif()
+
 # Unit tests for the parts that need no game (argument checks, schemas, quoting).
 option(BEDROCK_MCP_TESTS "Build the unit tests" ON)
 if(BEDROCK_MCP_TESTS)
@@ -138,4 +150,8 @@ if(BEDROCK_MCP_TESTS)
     add_executable(mouse_filter_tests tests/mouse_filter_test.cpp)
     target_include_directories(mouse_filter_tests PRIVATE src/payload)
     add_test(NAME mouse_filter COMMAND mouse_filter_tests)
+    add_executable(nel_features_tests tests/nel_features_test.cpp)
+    target_include_directories(nel_features_tests PRIVATE src/payload)
+    target_link_libraries(nel_features_tests PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME nel_features COMMAND nel_features_tests)
 endif()

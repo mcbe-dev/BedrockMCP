@@ -15,7 +15,7 @@ An MCP server implementation for Minecraft (Windows), Inspired by [mcpelauncher-
 - `send_chat` sends a chat message or runs a `/command` through the functions the chat screen calls on Enter, without opening chat (exact builds 1.26.65.1, 1.26.70.3, 1.26.71.1 and Preview 1.26.70.26).
 - Ore UI (the HTML screens: Play, server forms, settings, in-world Ore UI) through the V8 API that the game's `v8.dll` exports, running scripts on the game's UI thread in each open view (the `cohtml.WindowsDesktop.dll` shipped with 1.26.65.1, which 1.26.70.3, 1.26.71.1 and Preview 1.26.70.26 ship unchanged): `ore_tree` (visible elements with text and rects in client pixels), `ore_click` (click by text or CSS selector; it also focuses text fields, so `type` writes into them), `ore_eval`, `ore_navigate` (router routes such as `/play/servers/add`) and `ore_command` (the native `window.__commands__` groups).
 - Navigation without deep links: `main_menu` leaves the world (like Save & Quit) or closes open menus and returns to the main menu without a restart, `open_play_screen` opens the Worlds, Servers, Realms or Friends tab directly, `screen_stack` shows whether a world is loaded and the game's screen stack, `server_list` and `join_server` list and join saved servers. `add_server` and `connect_server` call the Servers tab's own functions in process by default; `method: "deeplink"` keeps the old deep links.
-- Agent helpers: `health` (which parts work on this build and why not), `chat_log` (chat and command output from the packet capture), `click_text` (click by text in Ore UI or JSON UI), `input_reset` (drop queued input, release held keys, buttons, sticks and triggers). Every input tool takes `wait` (return once it ran) and `screenshot_after_ms` (attach a JPEG of the result); `screenshot` takes `format: "jpeg"` and a `region`. Arguments carry descriptions and ranges in the tool schemas.
+- Agent helpers: `health` (which parts work on this build and why not), `chat_log` (chat and command output from the packet capture), `click_text` (click by text in Ore UI or JSON UI), `input_reset` (drop queued input, release held keys, buttons, sticks and triggers). Every input tool takes `wait` (return once it ran) and `screenshot_after_ms` (attach a JPEG of the result); `screenshot` takes `format: "jpeg"` and a `region`. `state` names the kind of legacy screen (`screen_kind`) and the open server form (`modal_form`), `wait` takes `until_log` to wait for a content log line, `content_log` filters by `tag` and `level`, and `key` takes chords such as `ctrl+a`. Arguments carry descriptions and ranges in the tool schemas.
 - Tools: `screenshot`, `state`, `move`, `click`, `look`, `scroll` (menus and hotbar, through feed), `key`, `hold_key` (hold a key for a duration), `gamepad` (buttons, sticks and triggers of controller 0), `type`, `chat`, `batch` (several actions in one call for precise timing, e.g. double-tap to fly or holding two keys at once), `wait`, `open_uri`, `add_server` (add a server to the Servers tab), `connect_server` (join a server directly, no menu navigation), `ping`. An unknown key name in `key`, `hold_key` or `batch` is an error; `left`/`right` are the strafe actions, `arrowleft`/`arrowright` the arrow keys.
 
 ## Setup
@@ -128,9 +128,23 @@ cmake --build --preset relwithdebinfo
 
 Build outputs are generated in `build\relwithdebinfo\`. The injector loads a copy of the DLL from `%LOCALAPPDATA%\BedrockMCP\bin\` (named by its content hash; `--no-copy` loads it in place), so you can rebuild while the game runs; restart the game to load the new build, since a game that already has a build of the payload is not injected again. `ping` reports the payload version (`git describe`, stamped at configure time). For the packet tools, also run `go build` in `tools\packetlog`.
 
+### Isolated second instance (experimental)
+
+`tools\start_ai_instance.ps1` starts a second Minecraft Bedrock whose `Roaming` and `Local` AppData are redirected to `-Root`, keeps it from taking the foreground, and injects the payload into it on its own port:
+
+```powershell
+.\tools\start_ai_instance.ps1 -Root C:\bedrock-mcp-ai\instance1 -BinDir build\relwithdebinfo -Port 18083
+```
+
+* Start your primary game first, keep `-Root` outside `AppData`, and connect to `http://127.0.0.1:18083/mcp`. The relay and the injector without `--pid` serve only the primary game.
+* Only `SHGetKnownFolderPath` and the `APPDATA` and `LOCALAPPDATA` variables are redirected. That this covers every file the game writes has not been verified, so back up your worlds first; `redirect.log` in `-Root` lists the redirected calls.
+* Both instances use the PC's Xbox account, so do not join the same server from both.
+* `-DBEDROCK_MCP_BUILD_MULTI_INSTANCE=OFF` leaves the launcher out of the build.
+
 ## Credits
 
 * [Conduit Client](https://github.com/Conduit-BE/Client) (MIT), vendored in `third_party/conduit`
 * [spyglass](https://github.com/EndstoneMC/spyglass) (MIT), packet capture ported into `third_party/spyglass` (see its README for what changed); `tools/packetlog` reads its capture format
+* `src/multi_instance` and `tools/start_ai_instance.ps1` are ported from NelAiInstance in NEL's bedrock-launch-kit (MIT according to its contributor, boredape874)
 
 Built with [Claude Code](https://claude.ai/code)

@@ -2,6 +2,7 @@
 
 #include "result.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -82,6 +83,13 @@ Result overlay(int panel, int inspector);
 // enabled: -1 keeps the state, 0 or 1 sets it.
 Result auto_reload(int enabled);
 
-Result content_log(int lines, const std::string& filter);
+Result content_log(int lines, const std::string& filter, const std::string& tag = {},
+                   const std::string& level = {}, int max_kb = 0);
+
+// Current end offset of the newest ContentLog*.txt (0 when no log exists yet).
+std::uintmax_t content_log_cursor();
+
+// Returns the first new ContentLog line at or after `cursor` containing `filter`, or empty.
+std::string find_new_content_log(std::uintmax_t cursor, const std::string& filter);
 
 } // namespace ui

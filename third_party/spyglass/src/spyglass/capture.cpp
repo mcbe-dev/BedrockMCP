@@ -139,6 +139,9 @@ void record(Incoming incoming, const Direction direction)
     if (state == nullptr) {
         return;
     }
+    if (state->settings.on_packet) {
+        state->settings.on_packet(direction, incoming.id, incoming.body);
+    }
     {
         const std::lock_guard lock{state->mutex};
         if (!state->running) {

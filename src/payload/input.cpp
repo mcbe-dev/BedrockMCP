@@ -15,6 +15,7 @@
 
 #include "feed.hpp"
 #include "game_window.hpp"
+#include "key_chord.hpp"
 
 namespace input {
 namespace {
@@ -288,24 +289,74 @@ void init_feed(const std::vector<std::string>& signatures)
 
 bool valid_key(const std::string& name)
 {
-    return resolve_key(name).has_value();
+    const auto parts = key_chord::split(name);
+    if (parts.empty())
+        return false;
+    for (const auto& part : parts)
+    {
+        if (!resolve_key(part))
+            return false;
+    }
+    return true;
 }
 
 bool send_key(const std::string& name, KeyAction action, Method method)
 {
-    auto key = resolve_key(name);
-    if (!key)
+    const auto parts = key_chord::split(name);
+    if (parts.empty())
         return false;
+    std::vector<Key> keys;
+    keys.reserve(parts.size());
+    for (const auto& part : parts)
+    {
+        auto k = resolve_key(part);
+        if (!k)
+            return false;
+        keys.push_back(*k);
+    }
+
     InputMethod& b = backend(method);
+    if (keys.size() == 1)
+    {
+        const Key& key = keys[0];
+        if (action == KeyAction::Press || action == KeyAction::Down)
+            b.key(key, true);
+        if (action == KeyAction::Press || action == KeyAction::Up)
+            b.key(key, false);
+        std::lock_guard lock(g_held_mutex);
+        if (action == KeyAction::Down)
+            g_held_keys[{key.vk, key.extended}] = method;
+        else
+            g_held_keys.erase({key.vk, key.extended});
+        return true;
+    }
+
+    // Chord (e.g. ctrl+a, shift+tab): press modifiers down, apply action to main key,
+    // and for Press release modifiers in reverse order.
     if (action == KeyAction::Press || action == KeyAction::Down)
-        b.key(*key, true);
+    {
+        for (std::size_t i = 0; i + 1 < keys.size(); ++i)
+            b.key(keys[i], true);
+    }
+    const Key& main_key = keys.back();
+    if (action == KeyAction::Press || action == KeyAction::Down)
+        b.key(main_key, true);
     if (action == KeyAction::Press || action == KeyAction::Up)
-        b.key(*key, false);
+        b.key(main_key, false);
+    if (action == KeyAction::Press || action == KeyAction::Up)
+    {
+        for (std::size_t i = keys.size() - 1; i > 0; --i)
+            b.key(keys[i - 1], false);
+    }
+
     std::lock_guard lock(g_held_mutex);
-    if (action == KeyAction::Down)
-        g_held_keys[{key->vk, key->extended}] = method;
-    else
-        g_held_keys.erase({key->vk, key->extended});
+    for (const auto& key : keys)
+    {
+        if (action == KeyAction::Down)
+            g_held_keys[{key.vk, key.extended}] = method;
+        else
+            g_held_keys.erase({key.vk, key.extended});
+    }
     return true;
 }
 
@@ -318,8 +369,26 @@ void type_text(const std::string& utf8, Method method)
     MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, wide.data(), wlen);
 
     InputMethod& b = backend(method);
-    for (wchar_t ch : wide)
+    const Key enter_key{VK_RETURN, false};
+    for (std::size_t i = 0; i < wide.size(); ++i)
+    {
+        const wchar_t ch = wide[i];
+        if (ch == L'\r')
+        {
+            if (i + 1 < wide.size() && wide[i + 1] == L'\n')
+                continue;
+            b.key(enter_key, true);
+            b.key(enter_key, false);
+            continue;
+        }
+        if (ch == L'\n')
+        {
+            b.key(enter_key, true);
+            b.key(enter_key, false);
+            continue;
+        }
         b.character(ch);
+    }
 }
 
 void mouse_button(MouseButton button, KeyAction action, Method method)

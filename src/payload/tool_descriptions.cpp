@@ -19,8 +19,11 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                      "(parameters)'. 'last' newest lines (default 30); 'after' a packet number to read only newer "
                      "ones; the last line gives the 'after' for the next call. Use it to read command results "
                      "without a screenshot. Needs packet capture."},
-        {"state", "Report window title, client size, focus state, feed_ready and gamepad_ready. "
-                  "feed_ready must be true before mouse (feed) works; it turns true a moment after "
+        {"state", "Report window title, client size, focus state, feed_ready, gamepad_ready, screen_kind "
+                  "(legacy JSON UI screen: hud/chat/form/container/pause/loading/menu/other, or none for Ore UI "
+                  "and between screens) and modal_form (the server form open now and the last response, "
+                  "from packets; available false without packet capture; quitting to the menu leaves active "
+                  "true until the next join). feed_ready must be true before mouse (feed) works; it turns true a moment after "
                   "the game first runs MouseDevice::feed (the game decrypts it on first use). gamepad_ready must "
                   "be true before gamepad works; health says why it is not."},
         {"ui_reload", "Reload the legacy JSON UI definitions from the active resource packs, the same as "
@@ -117,8 +120,9 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                        "already cached) in %LOCALAPPDATA%\\BedrockMCP\\pack_keys.jsonl, so a pack without a key "
                        "needs one join with packet capture on."},
         {"content_log", "Last 'lines' (default 40, max 500) lines of the game's newest content log "
-                        "(%APPDATA%\\Minecraft Bedrock[ Preview]\\logs\\ContentLog*.txt), optionally only lines "
-                        "containing 'filter' (e.g. '[UI]', 'error')."},
+                        "(%APPDATA%\\Minecraft Bedrock[ Preview]\\logs\\ContentLog*.txt), optionally filtered "
+                        "by substring 'filter' (e.g. '[UI]', 'error'), structured '[Tag]' via 'tag', exact "
+                        "'[Level]' via 'level', and only the newest 'max_kb' of the file (at most and by default 256)."},
         {"ui_screen", "Name of the active legacy JSON UI screen with its control, binding and factory "
                       "counts (Conduit diagnostics). Fails on Ore UI screens; use ore_tree there."},
         {"ore_tree", "Visible elements of every open Ore UI view (index.html in menus, gameplay.html in a "
@@ -173,15 +177,16 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                        "times smaller than png; 'region' {x,y,width,height} in client pixels captures only that "
                        "rect, for reading small text. Input tools take 'screenshot_after_ms' to act and look in "
                        "one call."},
-        {"key", "Press a key by name or configured action (e.g. 'forward','chat','w'; press/down/up). "
+        {"key", "Press a key or chord (e.g. 'forward','chat','w','ctrl+a','shift+tab','alt+t'; press/down/up). "
                 "Keyboard uses PostMessage and works WITHOUT focus, in menus and in-world (movement). "
                 "'left'/'right' are the strafe actions (a/d); use 'arrowleft'/'arrowright' for arrow keys. "
                 "An unknown key name is an error, not a silent no-op. In menus, Escape and Backspace go back."},
         {"hold_key", "Hold a key down for 'duration' milliseconds (1-10000), then release it. 'key' is "
                      "a name or configured action (e.g. 'forward','sprint'). Runs as one queued task. "
                      "To hold several keys at once, use 'batch' instead."},
-        {"type", "Type a Unicode string into the focused text field. Keyboard, works without window focus. "
-                 "An Ore UI text field must be focused first: click it with ore_click, which focuses it."},
+        {"type", "Type a Unicode string into the focused text field ('\\n' sends Enter/VK_RETURN). Keyboard, "
+                 "works without window focus. An Ore UI text field must be focused first: click it with "
+                 "ore_click, which focuses it."},
         {"chat", "Send a chat message or /command. 'via' auto (default) uses direct chat (as send_chat) where this "
                  "build supports it and otherwise opens chat and types (keyboard, no focus needed); 'direct' or "
                  "'keyboard' forces one. Read replies and command output with chat_log."},
@@ -211,7 +216,9 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                     "mode; a mouse 'move' switches it back. While the game shows gamepad_disconnected_screen, the "
                     "first press only reconnects the controller and closes that screen. Use 'batch' to time or "
                     "combine inputs. Needs gamepad_ready (see state); exact builds 1.26.70.3 and 1.26.71.1 only."},
-        {"wait", "Sleep for 'ms' milliseconds (0-10000; other values are an error)."},
+        {"wait", "Sleep for 'ms' milliseconds (0-10000), or, with 'until_log' instead, wait up to 'timeout_ms' "
+                 "(default 10000, max 30000) for a new content log line containing it. Only lines written after "
+                 "the call starts count. For screens use wait_for_screen."},
         {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
                      "running game; prefer main_menu, open_play_screen, add_server and connect_server."},
         {"add_server", "Add an external server to the Servers tab list. 'port' defaults to 19132. The default "

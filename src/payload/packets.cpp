@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "config.hpp"
+#include "modal_form.hpp"
 #include "tool_args.hpp"
 #include "spyglass/capture.h"
 
@@ -20,6 +21,7 @@ namespace fs = std::filesystem;
 
 std::mutex g_sessions_mutex;
 std::map<std::string, unsigned long long> g_sessions;
+modal_form::ModalFormTracker g_modal_forms;
 
 fs::path decoder_path()
 {
@@ -131,8 +133,12 @@ void store_pack_keys(std::uint64_t number)
 
 void start(bool eager_fields)
 {
-    spyglass::install({.eager_fields = eager_fields, .on_resource_packs_info = [](std::uint64_t number) {
+    spyglass::install({.eager_fields = eager_fields,
+                       .on_resource_packs_info = [](std::uint64_t number) {
                            std::thread(store_pack_keys, number).detach();
+                       },
+                       .on_packet = [](spyglass::Direction direction, int id, std::string_view body) {
+                           g_modal_forms.observe(direction == spyglass::Direction::Outbound, id, body);
                        }});
 }
 
@@ -161,6 +167,16 @@ std::string client_fields(unsigned long long number)
     if (!f.ok)
         return "client fields (reflection): " + f.error;
     return "client fields (reflection):\n" + f.fields.dump(2, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
+}
+
+nlohmann::json modal_form_summary()
+{
+    // Without the packet hook no form is ever seen; say so instead of "no form is open".
+    if (!spyglass::status().installed)
+        return {{"available", false}};
+    nlohmann::json summary = g_modal_forms.summary();
+    summary["available"] = true;
+    return summary;
 }
 
 Result run(const std::string& command, std::vector<std::pair<std::string, std::string>> flags)

@@ -21,6 +21,8 @@ namespace {
 constexpr wchar_t kGameExe[] = L"Minecraft.Windows.exe";
 constexpr wchar_t kReleaseFamily[] = L"Microsoft.MinecraftUWP_";
 constexpr wchar_t kPreviewFamily[] = L"Microsoft.MinecraftWindowsBeta_";
+// Loaded into the second instances that bedrock_mcp_instance_launch starts (src/multi_instance).
+constexpr wchar_t kInstanceModule[] = L"bedrock_mcp_instance_redirect";
 
 int fail(const char* what)
 {
@@ -52,6 +54,9 @@ bool has_exited(DWORD pid)
     return code != STILL_ACTIVE;
 }
 
+std::wstring loaded_module(DWORD pid, const std::wstring& prefix);
+
+// The primary game: an isolated second instance is only reached with --pid.
 DWORD find_process(const wchar_t* name, const std::wstring& family_prefix)
 {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -62,7 +67,8 @@ DWORD find_process(const wchar_t* name, const std::wstring& family_prefix)
     for (BOOL ok = Process32FirstW(snap, &entry); ok; ok = Process32NextW(snap, &entry))
     {
         if (_wcsicmp(entry.szExeFile, name) == 0 && !has_exited(entry.th32ProcessID) &&
-            (family_prefix.empty() || package_family(entry.th32ProcessID).rfind(family_prefix, 0) == 0))
+            (family_prefix.empty() || package_family(entry.th32ProcessID).rfind(family_prefix, 0) == 0) &&
+            loaded_module(entry.th32ProcessID, kInstanceModule).empty())
         {
             pid = entry.th32ProcessID;
             break;
@@ -70,6 +76,19 @@ DWORD find_process(const wchar_t* name, const std::wstring& family_prefix)
     }
     CloseHandle(snap);
     return pid;
+}
+
+bool is_running(const wchar_t* name, DWORD pid)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return false;
+    PROCESSENTRY32W entry{sizeof(entry)};
+    bool found = false;
+    for (BOOL ok = Process32FirstW(snap, &entry); ok && !found; ok = Process32NextW(snap, &entry))
+        found = entry.th32ProcessID == pid && _wcsicmp(entry.szExeFile, name) == 0 && !has_exited(pid);
+    CloseHandle(snap);
+    return found;
 }
 
 // The first module whose name starts with `prefix` (case-insensitive), or "".
@@ -205,6 +224,7 @@ int wmain(int argc, wchar_t** argv)
     bool find_only = false;
     bool find_all = false;
     bool no_copy = false;
+    DWORD target_pid = 0;
     fs::path dll;
     for (int i = 1; i < argc; ++i)
     {
@@ -215,6 +235,15 @@ int wmain(int argc, wchar_t** argv)
             find_all = true;
         else if (arg == L"--no-copy")
             no_copy = true;
+        else if (arg == L"--pid" && i + 1 < argc)
+        {
+            target_pid = std::wcstoul(argv[++i], nullptr, 10);
+            if (target_pid == 0 || !is_running(kGameExe, target_pid))
+            {
+                std::wcerr << L"No running " << kGameExe << L" has pid " << argv[i] << L"\n";
+                return 1;
+            }
+        }
         else if (arg == L"--edition" && i + 1 < argc)
         {
             const std::wstring edition = argv[++i];
@@ -239,7 +268,7 @@ int wmain(int argc, wchar_t** argv)
                    << find_process(kGameExe, kPreviewFamily) << L"\n";
         return 0;
     }
-    DWORD pid = find_process(kGameExe, family_prefix);
+    const DWORD pid = target_pid ? target_pid : find_process(kGameExe, family_prefix);
     if (find_only)
     {
         std::wcout << pid << L"\n";

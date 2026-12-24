@@ -1,5 +1,7 @@
 #include "ui.hpp"
 
+#include "content_log_parse.hpp"
+
 #include <windows.h>
 
 #include <shlobj.h>
@@ -841,13 +843,15 @@ Result auto_reload(int enabled)
                       g_watch_status};
 }
 
-Result content_log(int lines, const std::string& filter)
+Result content_log(int lines, const std::string& filter, const std::string& tag,
+                   const std::string& level, int max_kb)
 {
     const fs::path log = content_log_file();
     if (log.empty())
         return {false, "no ContentLog*.txt in " + (config::game_data_dir() / L"logs").string() +
                            "; the game writes it only when its content log file option is on"};
-    auto all = log_lines(read_from(log, 0), filter);
+    const std::string raw = content_log_parse::cap_tail_bytes(read_from(log, 0), max_kb);
+    auto all = content_log_parse::parse_and_filter(raw, filter, tag, level);
     lines = std::clamp(lines, 1, 500);
     const std::size_t first = all.size() > static_cast<std::size_t>(lines) ? all.size() - lines : 0;
     std::string written = "unknown";
@@ -866,8 +870,26 @@ Result content_log(int lines, const std::string& filter)
                       "with the game start, it can be from an earlier session): " + std::to_string(all.size()) +
                       " matching lines\n";
     for (std::size_t i = first; i < all.size(); ++i)
-        out += all[i] + "\n";
+        out += all[i].raw + "\n";
     return {true, out};
+}
+
+std::uintmax_t content_log_cursor()
+{
+    const fs::path log = content_log_file();
+    return log.empty() ? 0 : size_of(log);
+}
+
+std::string find_new_content_log(std::uintmax_t cursor, const std::string& filter)
+{
+    const fs::path log = content_log_file();
+    if (log.empty())
+        return {};
+    const std::uintmax_t end = size_of(log);
+    if (end <= cursor)
+        return {};
+    auto lines = content_log_parse::parse_and_filter(read_from(log, cursor), filter);
+    return lines.empty() ? std::string() : lines.front().raw;
 }
 
 std::string current_screen()
