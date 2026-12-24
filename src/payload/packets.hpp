@@ -35,7 +35,7 @@ Result pack_cache(std::vector<std::pair<std::string, std::string>> flags);
 Result session_start(const std::string& name);
 Result session_stop(const std::string& name, std::vector<std::pair<std::string, std::string>> flags);
 
-// Summary of active/recent ModalForm packets (100/101/310) observed on the capture hook.
+// Summary of the open and last ModalForm seen on the packet hook ("available" false without it).
 nlohmann::json modal_form_summary();
 
 } // namespace packets

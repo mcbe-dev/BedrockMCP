@@ -26,13 +26,14 @@ inline std::string normalize_part(std::string_view part)
 
 // Split a key or chord spec on '+'. Returns an empty vector for invalid chord
 // syntax (empty string, leading/trailing '+', empty segment like "ctrl++a").
-// A literal single "+" is returned as {"+"}.
+// A spec without '+' is one key and is returned unchanged, so " " stays the space key;
+// a literal single "+" is returned as {"+"}.
 inline std::vector<std::string> split(const std::string& spec)
 {
     if (spec.empty())
         return {};
-    if (spec == "+")
-        return {"+"};
+    if (spec == "+" || spec.find('+') == std::string::npos)
+        return {spec};
 
     std::vector<std::string> parts;
     std::size_t start = 0;

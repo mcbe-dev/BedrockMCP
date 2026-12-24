@@ -4,6 +4,8 @@
 //   100 = ModalFormRequestPacket (inbound)
 //   101 = ModalFormResponsePacket (outbound)
 //   310 = ClientboundCloseFormPacket (inbound)
+// Leaving a server closes its forms without any of these, so a login, a StartGame or a
+// Disconnect also ends the active form.
 // No Windows or game dependencies, so unit tests run standalone.
 
 #include <cstdint>
@@ -15,6 +17,9 @@
 
 namespace modal_form {
 
+inline constexpr int kLoginId = 1;
+inline constexpr int kDisconnectId = 5;
+inline constexpr int kStartGameId = 11;
 inline constexpr int kModalFormRequestId = 100;
 inline constexpr int kModalFormResponseId = 101;
 inline constexpr int kClientboundCloseFormId = 310;
@@ -22,9 +27,7 @@ inline constexpr int kClientboundCloseFormId = 310;
 struct FormSummary {
     bool active = false;
     std::uint32_t form_id = 0;
-    std::string type;
-    std::string title;
-    std::size_t json_bytes = 0;
+    std::string json;
     std::uint64_t seen_count = 0;
     bool has_last_response = false;
     std::uint32_t last_response_form_id = 0;
@@ -84,6 +87,7 @@ inline std::string text_field(const nlohmann::json& j, const char* key)
 
 class ModalFormTracker {
   public:
+    // Runs on a game thread, so it only copies the form's JSON; summary() parses it.
     bool observe(bool outbound, int packet_id, std::string_view body)
     {
         if (!outbound && packet_id == kModalFormRequestId)
@@ -93,21 +97,11 @@ class ModalFormTracker {
             if (!detail::read_varuint32(body, form_id) || !detail::read_string(body, json_sv))
                 return false;
 
-            std::string type;
-            std::string title;
-            const auto parsed = nlohmann::json::parse(json_sv.begin(), json_sv.end(), nullptr, false);
-            if (!parsed.is_discarded() && parsed.is_object())
-            {
-                type = detail::text_field(parsed, "type");
-                title = detail::text_field(parsed, "title");
-            }
-
+            std::string json(json_sv);
             std::lock_guard lock(mutex_);
             state_.active = true;
             state_.form_id = form_id;
-            state_.type = std::move(type);
-            state_.title = std::move(title);
-            state_.json_bytes = json_sv.size();
+            state_.json = std::move(json);
             ++state_.seen_count;
             return true;
         }
@@ -144,7 +138,9 @@ class ModalFormTracker {
             return true;
         }
 
-        if (!outbound && packet_id == kClientboundCloseFormId)
+        if (outbound ? packet_id == kLoginId
+                     : (packet_id == kClientboundCloseFormId || packet_id == kDisconnectId ||
+                        packet_id == kStartGameId))
         {
             std::lock_guard lock(mutex_);
             state_.active = false;
@@ -170,11 +166,14 @@ class ModalFormTracker {
         if (s.active || s.seen_count > 0)
         {
             j["form_id"] = s.form_id;
-            if (!s.type.empty())
-                j["type"] = s.type;
-            if (!s.title.empty())
-                j["title"] = s.title;
-            j["json_bytes"] = s.json_bytes;
+            const auto form = nlohmann::json::parse(s.json, nullptr, false);
+            if (form.is_object())
+            {
+                for (const char* key : {"type", "title"})
+                    if (std::string text = detail::text_field(form, key); !text.empty())
+                        j[key] = std::move(text);
+            }
+            j["json_bytes"] = s.json.size();
         }
         if (s.has_last_response)
         {
@@ -184,12 +183,6 @@ class ModalFormTracker {
                 j["last_cancel_reason"] = s.last_cancel_reason;
         }
         return j;
-    }
-
-    void reset()
-    {
-        std::lock_guard lock(mutex_);
-        state_ = {};
     }
 
   private:

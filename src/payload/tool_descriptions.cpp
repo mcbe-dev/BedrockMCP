@@ -20,8 +20,10 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                      "ones; the last line gives the 'after' for the next call. Use it to read command results "
                      "without a screenshot. Needs packet capture."},
         {"state", "Report window title, client size, focus state, feed_ready, gamepad_ready, screen_kind "
-                  "(hud/chat/form/container/pause/loading/menu/none/other) and modal_form summary (packets "
-                  "100/101/310). feed_ready must be true before mouse (feed) works; it turns true a moment after "
+                  "(legacy JSON UI screen: hud/chat/form/container/pause/loading/menu/other, or none for Ore UI "
+                  "and between screens) and modal_form (the server form open now and the last response, "
+                  "from packets; available false without packet capture; quitting to the menu leaves active "
+                  "true until the next join). feed_ready must be true before mouse (feed) works; it turns true a moment after "
                   "the game first runs MouseDevice::feed (the game decrypts it on first use). gamepad_ready must "
                   "be true before gamepad works; health says why it is not."},
         {"ui_reload", "Reload the legacy JSON UI definitions from the active resource packs, the same as "
@@ -120,7 +122,7 @@ std::unordered_map<std::string, std::string> tool_descriptions()
         {"content_log", "Last 'lines' (default 40, max 500) lines of the game's newest content log "
                         "(%APPDATA%\\Minecraft Bedrock[ Preview]\\logs\\ContentLog*.txt), optionally filtered "
                         "by substring 'filter' (e.g. '[UI]', 'error'), structured '[Tag]' via 'tag', exact "
-                        "'[Level]' via 'level', and tail size cap 'max_kb'."},
+                        "'[Level]' via 'level', and only the newest 'max_kb' of the file (at most and by default 256)."},
         {"ui_screen", "Name of the active legacy JSON UI screen with its control, binding and factory "
                       "counts (Conduit diagnostics). Fails on Ore UI screens; use ore_tree there."},
         {"ore_tree", "Visible elements of every open Ore UI view (index.html in menus, gameplay.html in a "
@@ -214,9 +216,9 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                     "mode; a mouse 'move' switches it back. While the game shows gamepad_disconnected_screen, the "
                     "first press only reconnects the controller and closes that screen. Use 'batch' to time or "
                     "combine inputs. Needs gamepad_ready (see state); exact builds 1.26.70.3 and 1.26.71.1 only."},
-        {"wait", "Sleep for 'ms' milliseconds (0-10000), or wait up to 'timeout_ms' (default 10000, max 30000) "
-                 "for a condition: 'until_log' (new content log line substring), 'until_screen' (active legacy "
-                 "JSON UI screen contains substring), and/or 'until_screen_gone' (screen no longer contains it)."},
+        {"wait", "Sleep for 'ms' milliseconds (0-10000), or, with 'until_log' instead, wait up to 'timeout_ms' "
+                 "(default 10000, max 30000) for a new content log line containing it. Only lines written after "
+                 "the call starts count. For screens use wait_for_screen."},
         {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
                      "running game; prefer main_menu, open_play_screen, add_server and connect_server."},
         {"add_server", "Add an external server to the Servers tab list. 'port' defaults to 19132. The default "

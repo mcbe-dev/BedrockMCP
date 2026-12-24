@@ -792,23 +792,14 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
         }});
 
     tm.register_tool(Tool{
-        "wait",
-        object_schema({{"ms", num},
-                       {"until_log", str},
-                       {"until_screen", str},
-                       {"until_screen_gone", str},
-                       {"timeout_ms", num}}),
-        Json(),
+        "wait", object_schema({{"ms", num}, {"until_log", str}, {"timeout_ms", num}}), Json(),
         [](const Json& args) -> Json {
             const std::string until_log = args.value("until_log", std::string());
-            const std::string until_screen = args.value("until_screen", std::string());
-            const std::string until_screen_gone = args.value("until_screen_gone", std::string());
-            const bool conditional = !until_log.empty() || !until_screen.empty() || !until_screen_gone.empty();
-            if (!conditional)
+            if (until_log.empty() == !args.contains("ms"))
+                return error_result("give either 'ms' or 'until_log'");
+            if (until_log.empty())
             {
-                if (!args.contains("ms") || !args["ms"].is_number())
-                    return error_result("needs 'ms' or one of 'until_log', 'until_screen', 'until_screen_gone'");
-                int ms = args.value("ms", 0);
+                const int ms = args.value("ms", 0);
                 if (ms < 0 || ms > 10000)
                     return error_result("ms must be between 0 and 10000");
                 if (ms > 0)
@@ -816,35 +807,16 @@ void register_tools(fastmcpp::tools::ToolManager& manager)
                 return text_result("ok");
             }
             const int timeout_ms = std::clamp(args.value("timeout_ms", 10000), 0, 30000);
-            const auto baseline = until_log.empty() ? 0 : ui::content_log_cursor();
+            const auto cursor = ui::content_log_cursor();
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-            while (true)
+            for (;;)
             {
-                std::string matched_log;
-                bool ok = true;
-                if (!until_log.empty())
-                {
-                    matched_log = ui::find_new_content_log(baseline, until_log);
-                    if (matched_log.empty())
-                        ok = false;
-                }
-                std::string screen;
-                if (!until_screen.empty() || !until_screen_gone.empty())
-                {
-                    screen = ui::current_screen();
-                    if (!until_screen.empty() && screen.find(until_screen) == std::string::npos)
-                        ok = false;
-                    if (!until_screen_gone.empty() && screen.find(until_screen_gone) != std::string::npos)
-                        ok = false;
-                }
-                if (ok)
-                {
-                    if (!matched_log.empty())
-                        return text_result("ok: " + matched_log);
-                    return text_result(screen.empty() ? "ok" : ("ok: screen=" + screen));
-                }
+                const std::string line = ui::find_new_content_log(cursor, until_log);
+                if (!line.empty())
+                    return text_result("ok: " + line);
                 if (std::chrono::steady_clock::now() >= deadline)
-                    return error_result("timeout waiting for condition after " + std::to_string(timeout_ms) + " ms");
+                    return error_result("no new content log line contains '" + until_log + "' after " +
+                                        std::to_string(timeout_ms) + " ms");
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
         }});

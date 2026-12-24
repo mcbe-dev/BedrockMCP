@@ -18,9 +18,11 @@ inline std::string to_lower(std::string_view s)
     return out;
 }
 
+// `screen_name` is what ui::current_screen() returns: a legacy JSON UI screen name, or
+// "none (Ore UI screen, loading, or between screens)" when no legacy screen is active.
 inline std::string_view classify(std::string_view screen_name)
 {
-    if (screen_name.empty() || screen_name == "none" || screen_name == "Unavailable")
+    if (screen_name.empty() || screen_name.starts_with("none") || screen_name == "Unavailable")
         return "none";
 
     const std::string s = to_lower(screen_name);
@@ -30,7 +32,9 @@ inline std::string_view classify(std::string_view screen_name)
         return "hud";
     if (has("chat"))
         return "chat";
-    if (has("form"))
+    // server_form.json names the screen of every server form third_party_server_screen.
+    if (has("third_party_server_screen") || has("server_form") || has("modal_form") || has("custom_form") ||
+        has("long_form"))
         return "form";
     if (has("pause"))
         return "pause";

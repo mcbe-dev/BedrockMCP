@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "content_log_parse.hpp"
@@ -101,6 +102,10 @@ void screen_classify_tests()
     CHECK(classify("") == "none");
     CHECK(classify("none") == "none");
     CHECK(classify("Unavailable") == "none");
+    // What ui::current_screen() returns when no legacy screen is active.
+    CHECK(classify("none (Ore UI screen, loading, or between screens)") == "none");
+    CHECK(classify("third_party_server_screen") == "form");
+    CHECK(classify("platform_screen") == "other");
     CHECK(classify("hud_screen") == "hud");
     CHECK(classify("chat_screen") == "chat");
     CHECK(classify("modal_form") == "form");
@@ -156,6 +161,26 @@ void modal_form_tests()
     CHECK(tracker.observe(false, kClientboundCloseFormId, ""));
     CHECK(!tracker.summary()["active"].get<bool>());
 
+    // Leaving a server ends its form without a response
+    for (const auto& [outbound, id] : std::vector<std::pair<bool, int>>{
+             {false, kDisconnectId}, {false, kStartGameId}, {true, kLoginId}})
+    {
+        CHECK(tracker.observe(false, kModalFormRequestId, req2));
+        CHECK(tracker.summary()["active"].get<bool>());
+        CHECK(tracker.observe(outbound, id, ""));
+        CHECK(!tracker.summary()["active"].get<bool>());
+    }
+
+    // A form whose JSON does not parse is still reported, without type and title
+    std::string bad;
+    append_varuint32(bad, 7);
+    append_string(bad, "{not json");
+    CHECK(tracker.observe(false, kModalFormRequestId, bad));
+    s = tracker.summary();
+    CHECK(s["active"].get<bool>());
+    CHECK(!s.contains("title"));
+    CHECK(s["json_bytes"].get<std::size_t>() == 9);
+
     // Truncated request must fail safely without corrupting state
     CHECK(!tracker.observe(false, kModalFormRequestId, "\x2a\x7f"));
     // Unrelated packet ignored
@@ -175,7 +200,9 @@ void key_chord_tests()
     CHECK(split("+a").empty());
     CHECK(split("ctrl+").empty());
     CHECK(split("ctrl++a").empty());
-    CHECK(split("   ").empty());
+    // One key is passed through: " " is the space key.
+    CHECK((split(" ") == std::vector<std::string>{" "}));
+    CHECK(split("ctrl+ ").empty());
 }
 
 } // namespace

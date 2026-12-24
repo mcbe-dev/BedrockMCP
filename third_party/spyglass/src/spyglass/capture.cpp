@@ -139,6 +139,9 @@ void record(Incoming incoming, const Direction direction)
     if (state == nullptr) {
         return;
     }
+    if (state->settings.on_packet) {
+        state->settings.on_packet(direction, incoming.id, incoming.body);
+    }
     {
         const std::lock_guard lock{state->mutex};
         if (!state->running) {
@@ -179,9 +182,6 @@ void record(Incoming incoming, const Direction direction)
     }
     if (direction == Direction::Inbound && incoming.id == kResourcePacksInfo && state->settings.on_resource_packs_info) {
         state->settings.on_resource_packs_info(state->total);
-    }
-    if (state->settings.on_packet) {
-        state->settings.on_packet(direction, incoming.id, incoming.body);
     }
 }
 

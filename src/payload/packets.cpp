@@ -138,12 +138,7 @@ void start(bool eager_fields)
                            std::thread(store_pack_keys, number).detach();
                        },
                        .on_packet = [](spyglass::Direction direction, int id, std::string_view body) {
-                           if (id == modal_form::kModalFormRequestId ||
-                               id == modal_form::kModalFormResponseId ||
-                               id == modal_form::kClientboundCloseFormId)
-                           {
-                               g_modal_forms.observe(direction == spyglass::Direction::Outbound, id, body);
-                           }
+                           g_modal_forms.observe(direction == spyglass::Direction::Outbound, id, body);
                        }});
 }
 
@@ -160,10 +155,7 @@ Result capture(const std::string& action)
     {
         std::lock_guard lock(g_sessions_mutex);
         if (action == "restart")
-        {
             g_sessions.clear();
-            g_modal_forms.reset();
-        }
     }
     const spyglass::Status s = spyglass::status();
     return {s.installed, describe(s)};
@@ -179,7 +171,12 @@ std::string client_fields(unsigned long long number)
 
 nlohmann::json modal_form_summary()
 {
-    return g_modal_forms.summary();
+    // Without the packet hook no form is ever seen; say so instead of "no form is open".
+    if (!spyglass::status().installed)
+        return {{"available", false}};
+    nlohmann::json summary = g_modal_forms.summary();
+    summary["available"] = true;
+    return summary;
 }
 
 Result run(const std::string& command, std::vector<std::pair<std::string, std::string>> flags)
