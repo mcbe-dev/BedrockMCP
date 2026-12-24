@@ -2,7 +2,9 @@
 # AppData and foreground-steal protection (ported from NEL's NelAiInstance, MIT License).
 #
 #   ./tools/start_ai_instance.ps1 [-Root C:\bedrock-mcp-ai\instance1] [-BinDir build\relwithdebinfo]
-#                                 [-TimeoutSeconds 60]
+#                                 [-Port 18083] [-NoInject] [-TimeoutSeconds 60]
+#
+# Then connect an MCP client to http://127.0.0.1:<Port>/mcp. The relay serves only the primary game.
 #
 # Order matters: start your primary Minecraft instance first. While a secondary instance
 # runs, the standard launcher refuses to start another copy of the same package.
@@ -12,20 +14,31 @@ param(
     [string]$Root = 'C:\bedrock-mcp-ai\instance1',
     [string]$BinDir,
     [string]$PackageFamilyName = 'Microsoft.MinecraftUWP_8wekyb3d8bbwe',
+    [ValidateRange(1, 65535)][int]$Port = 18083,
+    [switch]$NoInject,
     [int]$TimeoutSeconds = 60
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
-if (-not $BinDir) { $BinDir = Join-Path $repo 'build\relwithdebinfo' }
+if (-not $BinDir) {
+    # Next to this script in a release folder, else the build output.
+    $inRelease = Test-Path (Join-Path $PSScriptRoot 'bedrock_mcp_instance_launch.exe')
+    $BinDir = if ($inRelease) { $PSScriptRoot } else { Join-Path $repo 'build\relwithdebinfo' }
+}
+# The launcher runs with another working directory and quotes end at \", so pass full paths
+# without a trailing backslash.
+$BinDir = (Resolve-Path -LiteralPath $BinDir).ProviderPath
+$Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root).TrimEnd('\')
 
 $launcher = Join-Path $BinDir 'bedrock_mcp_instance_launch.exe'
 $redirect = Join-Path $BinDir 'bedrock_mcp_instance_redirect.dll'
-foreach ($f in $launcher, $redirect) {
+$injector = Join-Path $BinDir 'bedrock_mcp_injector.exe'
+foreach ($f in @($launcher, $redirect) + @(if (-not $NoInject) { $injector })) {
     if (-not (Test-Path $f)) {
-        throw "missing $f (configure with -DBEDROCK_MCP_BUILD_MULTI_INSTANCE=ON and build first)"
+        throw "missing $f (build the project first, or pass -BinDir)"
     }
 }
-if ($Root -match '\\AppData\\') {
+if ("$Root\" -match '\\AppData\\') {
     throw 'Root must be outside AppData (package file virtualization applies there)'
 }
 
@@ -35,7 +48,7 @@ $log = Join-Path $Root 'launch.log'
 Remove-Item $log -ErrorAction SilentlyContinue
 
 Invoke-CommandInDesktopPackage -PackageFamilyName $PackageFamilyName -AppId 'Game' `
-    -Command $launcher -Args "--root $Root --dll $redirect"
+    -Command $launcher -Args "--root `"$Root`" --dll `"$redirect`" --port $Port"
 
 $aiPid = $null
 while (-not $aiPid) {
@@ -51,3 +64,11 @@ while (-not $aiPid) {
 }
 
 Write-Output ("READY isolated pid {0}; data {1}; elapsed {2} ms" -f $aiPid, $Root, $sw.ElapsedMilliseconds)
+
+if (-not $NoInject) {
+    # The same grace the relay gives a starting game before it injects.
+    Start-Sleep -Seconds 8
+    & $injector --pid $aiPid
+    if ($LASTEXITCODE -ne 0) { throw "could not inject the MCP payload into pid $aiPid" }
+    Write-Output "MCP: http://127.0.0.1:$Port/mcp"
+}

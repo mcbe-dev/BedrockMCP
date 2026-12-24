@@ -128,19 +128,23 @@ cmake --build --preset relwithdebinfo
 
 Build outputs are generated in `build\relwithdebinfo\`. The injector loads a copy of the DLL from `%LOCALAPPDATA%\BedrockMCP\bin\` (named by its content hash; `--no-copy` loads it in place), so you can rebuild while the game runs; restart the game to load the new build, since a game that already has a build of the payload is not injected again. `ping` reports the payload version (`git describe`, stamped at configure time). For the packet tools, also run `go build` in `tools\packetlog`.
 
-### Isolated multi-instance (optional)
+### Isolated second instance (experimental)
 
-Pass `-DBEDROCK_MCP_BUILD_MULTI_INSTANCE=ON` when configuring to also build `bedrock_mcp_instance_launch.exe` and `bedrock_mcp_instance_redirect.dll` (`src/multi_instance/`, ported from NEL's `NelAiInstance`). They launch a second Minecraft Bedrock instance with redirected `Roaming`/`Local` AppData and foreground-steal protection before any game code runs:
+`tools\start_ai_instance.ps1` starts a second Minecraft Bedrock whose `Roaming` and `Local` AppData are redirected to `-Root`, keeps it from taking the foreground, and injects the payload into it on its own port:
 
 ```powershell
-.\tools\start_ai_instance.ps1 -Root C:\bedrock-mcp-ai\instance1 -BinDir build\relwithdebinfo
+.\tools\start_ai_instance.ps1 -Root C:\bedrock-mcp-ai\instance1 -BinDir build\relwithdebinfo -Port 18083
 ```
 
-Start your primary game instance first, and keep `-Root` outside `AppData`.
+* Start your primary game first, keep `-Root` outside `AppData`, and connect to `http://127.0.0.1:18083/mcp`. The relay and the injector without `--pid` serve only the primary game.
+* Only `SHGetKnownFolderPath` and the `APPDATA` and `LOCALAPPDATA` variables are redirected. That this covers every file the game writes has not been verified, so back up your worlds first; `redirect.log` in `-Root` lists the redirected calls.
+* Both instances use the PC's Xbox account, so do not join the same server from both.
+* `-DBEDROCK_MCP_BUILD_MULTI_INSTANCE=OFF` leaves the launcher out of the build.
 
 ## Credits
 
 * [Conduit Client](https://github.com/Conduit-BE/Client) (MIT), vendored in `third_party/conduit`
 * [spyglass](https://github.com/EndstoneMC/spyglass) (MIT), packet capture ported into `third_party/spyglass` (see its README for what changed); `tools/packetlog` reads its capture format
+* `src/multi_instance` and `tools/start_ai_instance.ps1` are ported from NelAiInstance in NEL's bedrock-launch-kit (MIT according to its contributor, boredape874)
 
 Built with [Claude Code](https://claude.ai/code)

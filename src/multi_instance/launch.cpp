@@ -5,7 +5,8 @@
 // package identity, e.g.:
 //   Invoke-CommandInDesktopPackage -PackageFamilyName Microsoft.MinecraftUWP_8wekyb3d8bbwe -AppId Game `
 //       -Command <path>\bedrock_mcp_instance_launch.exe `
-//       -Args "--root C:\bedrock-mcp-ai\instance1 --dll <path>\bedrock_mcp_instance_redirect.dll"
+//       -Args '--root "C:\bedrock-mcp-ai\instance1" --dll "<path>\bedrock_mcp_instance_redirect.dll" --port 18083'
+// --port is passed on as BEDROCK_MCP_PORT, the port of the MCP payload in this instance.
 //
 // Steps (no game code runs before step 5 confirms the redirect hook):
 //   1. CreateProcess(Minecraft.Windows.exe) suspended, with APPDATA / LOCALAPPDATA /
@@ -59,7 +60,7 @@ std::wstring arg_value(int argc, wchar_t** argv, const wchar_t* name, const std:
     return def;
 }
 
-std::vector<wchar_t> build_environment(const std::wstring& root)
+std::vector<wchar_t> build_environment(const std::wstring& root, const std::wstring& port)
 {
     std::vector<std::wstring> vars;
     wchar_t* block = GetEnvironmentStringsW();
@@ -68,7 +69,7 @@ std::vector<wchar_t> build_environment(const std::wstring& root)
         const std::wstring v = p;
         if (_wcsnicmp(v.c_str(), L"APPDATA=", 8) == 0 || _wcsnicmp(v.c_str(), L"LOCALAPPDATA=", 13) == 0 ||
             _wcsnicmp(v.c_str(), L"BEDROCK_MCP_INSTANCE_ROOT=", 26) == 0 ||
-            _wcsnicmp(v.c_str(), L"NEL_AI_ROOT=", 12) == 0)
+            _wcsnicmp(v.c_str(), L"BEDROCK_MCP_PORT=", 17) == 0 || _wcsnicmp(v.c_str(), L"NEL_AI_ROOT=", 12) == 0)
             continue;
         vars.push_back(v);
     }
@@ -76,6 +77,7 @@ std::vector<wchar_t> build_environment(const std::wstring& root)
     vars.push_back(L"APPDATA=" + root + L"\\Roaming");
     vars.push_back(L"LOCALAPPDATA=" + root + L"\\Local");
     vars.push_back(L"BEDROCK_MCP_INSTANCE_ROOT=" + root);
+    vars.push_back(L"BEDROCK_MCP_PORT=" + port);
     vars.push_back(L"NEL_AI_ROOT=" + root);
     std::vector<wchar_t> out;
     for (const auto& v : vars)
@@ -127,12 +129,13 @@ int wmain(int argc, wchar_t** argv)
 {
     g_root = arg_value(argc, argv, L"--root");
     const std::wstring dll = arg_value(argc, argv, L"--dll");
+    const std::wstring port = arg_value(argc, argv, L"--port", L"18083");
     std::wstring exe = arg_value(argc, argv, L"--exe");
     PROCESS_INFORMATION pi{};
     if (g_root.empty() || dll.empty())
     {
-        say(L"usage: bedrock_mcp_instance_launch --root <folder> --dll <bedrock_mcp_instance_redirect.dll> [--exe "
-            L"<Minecraft.Windows.exe>]");
+        say(L"usage: bedrock_mcp_instance_launch --root <folder> --dll <bedrock_mcp_instance_redirect.dll> [--port "
+            L"<1-65535>] [--exe <Minecraft.Windows.exe>]");
         return 2;
     }
     CreateDirectoryW(g_root.c_str(), nullptr);
@@ -152,7 +155,7 @@ int wmain(int argc, wchar_t** argv)
     }
     const std::wstring dir = exe.substr(0, exe.find_last_of(L'\\'));
     std::wstring cmd = L"\"" + exe + L"\" minecraft:///";
-    auto env = build_environment(g_root);
+    auto env = build_environment(g_root, port);
     STARTUPINFOW si{sizeof(si)};
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_SHOWNOACTIVATE; // do not steal foreground from the primary window

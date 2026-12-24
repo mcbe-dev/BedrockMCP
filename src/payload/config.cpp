@@ -9,6 +9,7 @@
 #include <chrono>
 #include <mutex>
 #include <cstdio>
+#include <cwchar>
 #include <stdexcept>
 #include <filesystem>
 #include <fstream>
@@ -231,6 +232,17 @@ void load()
     {
         g_warnings.push_back("config.json port " + std::to_string(g_port) + " is out of range; using the default");
         g_port = preview() ? 18082 : 18080;
+    }
+    // A second instance shares config.json with the primary game, so its launcher
+    // (src/multi_instance) passes its port in the environment.
+    wchar_t port_text[16] = {};
+    if (const DWORD n = GetEnvironmentVariableW(L"BEDROCK_MCP_PORT", port_text, 16); n > 0)
+    {
+        const long value = n < 16 ? std::wcstol(port_text, nullptr, 10) : 0;
+        if (value >= 1 && value <= 65535)
+            g_port = static_cast<int>(value);
+        else
+            g_warnings.push_back("BEDROCK_MCP_PORT is not a port number; using " + std::to_string(g_port));
     }
     g_auth_token = read(j, "auth_token", std::string());
     g_input_mode = read(j, "input_mode", std::string("feed"));

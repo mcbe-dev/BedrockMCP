@@ -128,7 +128,7 @@ add_executable(bedrock_mcp_injector src/injector/main.cpp)
 target_link_libraries(bedrock_mcp_injector PRIVATE advapi32)
 
 # Optional isolated multi-instance launcher & AppData redirect DLL (ported from NEL's NelAiInstance).
-option(BEDROCK_MCP_BUILD_MULTI_INSTANCE "Build isolated multi-instance launcher and redirect DLL" OFF)
+option(BEDROCK_MCP_BUILD_MULTI_INSTANCE "Build isolated multi-instance launcher and redirect DLL" ON)
 if(BEDROCK_MCP_BUILD_MULTI_INSTANCE)
     add_library(bedrock_mcp_instance_redirect SHARED src/multi_instance/redirect.cpp)
     target_include_directories(bedrock_mcp_instance_redirect PRIVATE ${minhook_SOURCE_DIR}/include)
