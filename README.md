@@ -128,16 +128,6 @@ cmake --build --preset relwithdebinfo
 
 Build outputs are generated in `build\relwithdebinfo\`. The injector loads a copy of the DLL from `%LOCALAPPDATA%\BedrockMCP\bin\` (named by its content hash; `--no-copy` loads it in place), so you can rebuild while the game runs; restart the game to load the new build, since a game that already has a build of the payload is not injected again. `ping` reports the payload version (`git describe`, stamped at configure time). For the packet tools, also run `go build` in `tools\packetlog`.
 
-### Isolated multi-instance (optional)
-
-Pass `-DBEDROCK_MCP_BUILD_MULTI_INSTANCE=ON` when configuring to also build `bedrock_mcp_instance_launch.exe` and `bedrock_mcp_instance_redirect.dll` (`src/multi_instance/`, ported from NEL's `NelAiInstance`). They launch a second Minecraft Bedrock instance with redirected `Roaming`/`Local` AppData and foreground-steal protection before any game code runs:
-
-```powershell
-.\tools\start_ai_instance.ps1 -Root C:\bedrock-mcp-ai\instance1 -BinDir build\relwithdebinfo
-```
-
-Start your primary game instance first, and keep `-Root` outside `AppData`.
-
 ## Credits
 
 * [Conduit Client](https://github.com/Conduit-BE/Client) (MIT), vendored in `third_party/conduit`
