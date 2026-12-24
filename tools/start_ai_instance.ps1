@@ -70,5 +70,17 @@ if (-not $NoInject) {
     Start-Sleep -Seconds 8
     & $injector --pid $aiPid
     if ($LASTEXITCODE -ne 0) { throw "could not inject the MCP payload into pid $aiPid" }
+    $deadline = (Get-Date).AddSeconds(30)
+    while ($true) {
+        $client = New-Object Net.Sockets.TcpClient
+        try { $client.Connect('127.0.0.1', $Port); break }
+        catch {
+            if ((Get-Date) -gt $deadline) {
+                throw "the MCP payload in pid $aiPid does not listen on port $Port (is it in use?)"
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        finally { $client.Dispose() }
+    }
     Write-Output "MCP: http://127.0.0.1:$Port/mcp"
 }

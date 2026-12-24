@@ -180,7 +180,9 @@ std::unordered_map<std::string, std::string> tool_descriptions()
         {"key", "Press a key or chord (e.g. 'forward','chat','w','ctrl+a','shift+tab','alt+t'; press/down/up). "
                 "Keyboard uses PostMessage and works WITHOUT focus, in menus and in-world (movement). "
                 "'left'/'right' are the strafe actions (a/d); use 'arrowleft'/'arrowright' for arrow keys. "
-                "An unknown key name is an error, not a silent no-op. In menus, Escape and Backspace go back."},
+                "Use a chord, not separate down calls, for shortcuts in text fields. A press is too short for "
+                 "some world actions: to jump, use hold_key with about 150 ms. "
+                 "An unknown key name is an error, not a silent no-op. In menus, Escape and Backspace go back."},
         {"hold_key", "Hold a key down for 'duration' milliseconds (1-10000), then release it. 'key' is "
                      "a name or configured action (e.g. 'forward','sprint'). Runs as one queued task. "
                      "To hold several keys at once, use 'batch' instead."},
@@ -218,7 +220,9 @@ std::unordered_map<std::string, std::string> tool_descriptions()
                     "combine inputs. Needs gamepad_ready (see state); exact builds 1.26.70.3 and 1.26.71.1 only."},
         {"wait", "Sleep for 'ms' milliseconds (0-10000), or, with 'until_log' instead, wait up to 'timeout_ms' "
                  "(default 10000, max 30000) for a new content log line containing it. Only lines written after "
-                 "the call starts count. For screens use wait_for_screen."},
+                 "the call starts count. The game buffers this log, so a few lines can reach the file many seconds "
+                 "late or only with later output; a timeout does not prove that nothing was logged. For screens "
+                 "use wait_for_screen."},
         {"open_uri", "Open a raw minecraft: deep link through the shell. Deep links often fail to reach a "
                      "running game; prefer main_menu, open_play_screen, add_server and connect_server."},
         {"add_server", "Add an external server to the Servers tab list. 'port' defaults to 19132. The default "

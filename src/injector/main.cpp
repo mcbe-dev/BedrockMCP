@@ -293,9 +293,13 @@ int wmain(int argc, wchar_t** argv)
     std::wcout << L"Found " << kGameExe << L" (pid " << pid << L")\n";
 
     // Any build of the payload already in the game counts: a second copy would hook the game
-    // twice and fight over the port.
+    // twice and fight over the port. The payload is loaded as <stem>.dll or, from the shadow copy,
+    // <stem>-<hash>.dll; bedrock_mcp_instance_redirect.dll shares the prefix but is not one.
     const std::wstring stem = dll.stem().wstring();
-    if (const std::wstring loaded = loaded_module(pid, stem); !loaded.empty())
+    std::wstring loaded = loaded_module(pid, stem + L".");
+    if (loaded.empty())
+        loaded = loaded_module(pid, stem + L"-");
+    if (!loaded.empty())
     {
         std::wcout << L"Already injected (" << loaded << L"); restart the game to load another build\n";
         return 0;
