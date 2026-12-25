@@ -156,9 +156,17 @@ bool read_root_env(std::wstring& out)
     return false;
 }
 
+// Two games must not share a data folder. The handle is never closed, so the lock lasts exactly as
+// long as this process; start_ai_instance.ps1 checks the same file before it starts a game.
+bool lock_root()
+{
+    return CreateFileW((g_root + L"\\instance.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, nullptr) != INVALID_HANDLE_VALUE;
+}
+
 bool install()
 {
-    if (!read_root_env(g_root))
+    if (!read_root_env(g_root) || !lock_root())
         return false;
     HMODULE shell32 = GetModuleHandleW(L"shell32.dll");
     if (!shell32)

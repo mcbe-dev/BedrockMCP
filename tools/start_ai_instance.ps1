@@ -54,42 +54,59 @@ foreach ($f in @($launcher, $redirect) + @(if (-not $NoInject) { $injector })) {
 if ("$Root\" -match '\\AppData\\') {
     throw 'Root must be outside AppData (package file virtualization applies there)'
 }
-if (Test-Port) { throw "port $Port is in use; this instance may be running already, or pass another -Instance or -Port" }
-
-$sw = [Diagnostics.Stopwatch]::StartNew()
 New-Item -ItemType Directory -Force $Root | Out-Null
-$log = Join-Path $Root 'launch.log'
-Remove-Item $log -ErrorAction SilentlyContinue
 
-Invoke-CommandInDesktopPackage -PackageFamilyName $PackageFamilyName -AppId 'Game' `
-    -Command $launcher -Args "--root `"$Root`" --dll `"$redirect`" --port $Port"
+# start.lock is held while this script runs, instance.lock by the game itself (redirect.cpp), so
+# two games never share a data folder, even when started at the same moment.
+function Lock-File($name) {
+    try { [IO.File]::Open((Join-Path $Root $name), 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] { $null }
+}
+$startLock = Lock-File 'start.lock'
+if (-not $startLock) { throw "another start_ai_instance.ps1 is starting a game in $Root" }
+try {
+    $gameLock = Lock-File 'instance.lock'
+    if (-not $gameLock) { throw "a game is already running in $Root" }
+    $gameLock.Dispose()
+    if (Test-Port) { throw "port $Port is in use; this instance may be running already, or pass another -Instance or -Port" }
 
-$aiPid = $null
-while (-not $aiPid) {
-    if ($sw.Elapsed.TotalSeconds -gt $TimeoutSeconds) {
-        throw "bedrock_mcp_instance_launch did not report READY within ${TimeoutSeconds}s (see $log)"
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $log = Join-Path $Root 'launch.log'
+    Remove-Item $log -ErrorAction SilentlyContinue
+
+    Invoke-CommandInDesktopPackage -PackageFamilyName $PackageFamilyName -AppId 'Game' `
+        -Command $launcher -Args "--root `"$Root`" --dll `"$redirect`" --port $Port"
+
+    $aiPid = $null
+    while (-not $aiPid) {
+        if ($sw.Elapsed.TotalSeconds -gt $TimeoutSeconds) {
+            throw "bedrock_mcp_instance_launch did not report READY within ${TimeoutSeconds}s (see $log)"
+        }
+        Start-Sleep -Milliseconds 300
+        if (Test-Path $log) {
+            $text = Get-Content $log -Raw
+            if ($text -match 'FAILED: (.*)') { throw "bedrock_mcp_instance_launch: $($Matches[1])" }
+            if ($text -match 'READY pid (\d+)') { $aiPid = [int]$Matches[1] }
+        }
     }
-    Start-Sleep -Milliseconds 300
-    if (Test-Path $log) {
-        $text = Get-Content $log -Raw
-        if ($text -match 'FAILED: (.*)') { throw "bedrock_mcp_instance_launch: $($Matches[1])" }
-        if ($text -match 'READY pid (\d+)') { $aiPid = [int]$Matches[1] }
+
+    Write-Output ("READY isolated pid {0}; data {1}; elapsed {2} ms" -f $aiPid, $Root, $sw.ElapsedMilliseconds)
+
+    if (-not $NoInject) {
+        # The same grace the relay gives a starting game before it injects.
+        Start-Sleep -Seconds 8
+        $injectArgs = @('--pid', $aiPid)
+        if ($NoCopy) { $injectArgs += '--no-copy' }
+        & $injector @injectArgs
+        if ($LASTEXITCODE -ne 0) { throw "could not inject the MCP payload into pid $aiPid" }
+        $deadline = (Get-Date).AddSeconds(30)
+        while (-not (Test-Port)) {
+            if ((Get-Date) -gt $deadline) { throw "the MCP payload in pid $aiPid does not listen on port $Port" }
+            Start-Sleep -Milliseconds 500
+        }
+        Write-Output "MCP: http://127.0.0.1:$Port/mcp"
     }
 }
-
-Write-Output ("READY isolated pid {0}; data {1}; elapsed {2} ms" -f $aiPid, $Root, $sw.ElapsedMilliseconds)
-
-if (-not $NoInject) {
-    # The same grace the relay gives a starting game before it injects.
-    Start-Sleep -Seconds 8
-    $injectArgs = @('--pid', $aiPid)
-    if ($NoCopy) { $injectArgs += '--no-copy' }
-    & $injector @injectArgs
-    if ($LASTEXITCODE -ne 0) { throw "could not inject the MCP payload into pid $aiPid" }
-    $deadline = (Get-Date).AddSeconds(30)
-    while (-not (Test-Port)) {
-        if ((Get-Date) -gt $deadline) { throw "the MCP payload in pid $aiPid does not listen on port $Port" }
-        Start-Sleep -Milliseconds 500
-    }
-    Write-Output "MCP: http://127.0.0.1:$Port/mcp"
+finally {
+    $startLock.Dispose()
 }

@@ -142,6 +142,7 @@ Through the relay, every tool takes `instance`: 0 or nothing for the normal game
 * From a shell inside a packaged app such as the Claude desktop app, pass `-NoCopy`; the relay always does. The payload in `-BinDir` then cannot be rebuilt while the instance runs.
 * Only `SHGetKnownFolderPath` and the `APPDATA` and `LOCALAPPDATA` variables are redirected. In tests nothing changed in the normal game's folder while an extra instance created a world, but back up your worlds first; `redirect.log` in the instance's folder lists the redirected calls.
 * All instances use the PC's Xbox account, so do not join the same server from two of them.
+* A folder holds one running game: a second start with the same number or `-Root` is refused.
 * `stop-game.ps1` without `-ProcessId` closes the extra instances too.
 * `-DBEDROCK_MCP_BUILD_MULTI_INSTANCE=OFF` leaves the launcher out of the build.
 
