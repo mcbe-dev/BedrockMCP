@@ -100,6 +100,68 @@ std::optional<Key> resolve_key(std::string name)
     return it->second;
 }
 
+// The side-neutral modifier that Windows puts in key messages (VK_CONTROL for VK_LCONTROL),
+// or 0 when `vk` is no modifier.
+WORD generic_modifier(WORD vk)
+{
+    switch (vk)
+    {
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: return VK_SHIFT;
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: return VK_CONTROL;
+    case VK_MENU: case VK_LMENU: case VK_RMENU: return VK_MENU;
+    default: return 0;
+    }
+}
+
+// Posted key messages do not change the window thread's keyboard state, so TranslateMessage
+// would still turn a posted Ctrl, A into the character 'a'. This private message, handled in a
+// WH_GETMESSAGE hook on that thread, sets the state in order with the key messages around it.
+// wParam is the generic modifier, lParam 1 for down.
+UINT modifier_message()
+{
+    static const UINT message = RegisterWindowMessageW(L"BedrockMCP.ModifierState");
+    return message;
+}
+
+LRESULT CALLBACK on_get_message(int code, WPARAM removed, LPARAM lparam)
+{
+    auto* msg = reinterpret_cast<MSG*>(lparam);
+    if (code == HC_ACTION && removed == PM_REMOVE && msg->message == modifier_message())
+    {
+        BYTE state[256];
+        const auto vk = static_cast<WORD>(msg->wParam);
+        if (generic_modifier(vk) == vk && vk != 0 && GetKeyboardState(state))
+        {
+            const BYTE value = msg->lParam ? 0x80 : 0;
+            const WORD left = vk == VK_SHIFT ? VK_LSHIFT : vk == VK_CONTROL ? VK_LCONTROL : VK_LMENU;
+            state[vk] = value;
+            state[left] = value;
+            if (!value)
+                state[left + 1] = 0; // the right-hand key follows the left one
+            SetKeyboardState(state);
+        }
+        msg->message = WM_NULL;
+    }
+    return CallNextHookEx(nullptr, code, removed, lparam);
+}
+
+void post_modifier_state(HWND hwnd, WORD vk, bool down)
+{
+    static std::mutex mutex;
+    static DWORD hooked_thread = 0;
+    const DWORD thread = GetWindowThreadProcessId(hwnd, nullptr);
+    {
+        std::lock_guard lock(mutex);
+        if (thread != hooked_thread)
+        {
+            if (!SetWindowsHookExW(WH_GETMESSAGE, on_get_message, nullptr, thread))
+                return;
+            hooked_thread = thread;
+        }
+    }
+    PostMessageW(hwnd, modifier_message(), vk, down ? 1 : 0);
+}
+
 // A delivery backend for synthesized input. PostMessageMethod posts straight to
 // the game window (no focus needed, but Raw Input paths may ignore it).
 class InputMethod {
@@ -119,6 +181,8 @@ class PostMessageMethod : public InputMethod {
         HWND hwnd = find_game_window();
         if (!hwnd)
             return;
+        if (generic_modifier(key.vk) == key.vk)
+            post_modifier_state(hwnd, key.vk, down);
         PostMessageW(hwnd, down ? WM_KEYDOWN : WM_KEYUP, key.vk, key_lparam(key, down));
     }
 
@@ -332,7 +396,11 @@ bool send_key(const std::string& name, KeyAction action, Method method)
     }
 
     // Chord (e.g. ctrl+a, shift+tab): press modifiers down, apply action to main key,
-    // and for Press release modifiers in reverse order.
+    // and for Press release modifiers in reverse order. The generic modifier codes also set the
+    // window thread's keyboard state; held keys are recorded with them, so release_all clears it.
+    for (Key& key : keys)
+        if (const WORD generic = generic_modifier(key.vk))
+            key.vk = generic;
     if (action == KeyAction::Press || action == KeyAction::Down)
     {
         for (std::size_t i = 0; i + 1 < keys.size(); ++i)
@@ -370,24 +438,23 @@ void type_text(const std::string& utf8, Method method)
 
     InputMethod& b = backend(method);
     const Key enter_key{VK_RETURN, false};
+    // The game handles keys and characters separately, so an Enter posted right next to text
+    // submits a half-updated field. Let the text settle on both sides, as the chat tool does.
+    const auto settle = [] { std::this_thread::sleep_for(std::chrono::milliseconds(60)); };
     for (std::size_t i = 0; i < wide.size(); ++i)
     {
         const wchar_t ch = wide[i];
-        if (ch == L'\r')
+        if (ch == L'\r' && i + 1 < wide.size() && wide[i + 1] == L'\n')
+            continue;
+        if (ch != L'\r' && ch != L'\n')
         {
-            if (i + 1 < wide.size() && wide[i + 1] == L'\n')
-                continue;
-            b.key(enter_key, true);
-            b.key(enter_key, false);
+            b.character(ch);
             continue;
         }
-        if (ch == L'\n')
-        {
-            b.key(enter_key, true);
-            b.key(enter_key, false);
-            continue;
-        }
-        b.character(ch);
+        settle();
+        b.key(enter_key, true);
+        b.key(enter_key, false);
+        settle();
     }
 }
 
