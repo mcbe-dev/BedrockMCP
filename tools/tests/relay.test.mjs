@@ -2,7 +2,7 @@
 // accepts. Run with: node --test tools/tests/
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
-import { request } from 'node:http';
+import { createServer as createHttpServer, request } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -13,6 +13,8 @@ import assert from 'node:assert/strict';
 const relayPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'relay.mjs');
 let relay;
 let url;
+let instance; // stands in for the payload of isolated instance 1
+const instanceCalls = [];
 
 const freePort = () =>
   new Promise((done) => {
@@ -25,11 +27,23 @@ const freePort = () =>
 before(async () => {
   const port = await freePort();
   url = `http://127.0.0.1:${port}/mcp`;
+  instance = createHttpServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const { id, method, params } = text ? JSON.parse(text) : {};
+    if (method === 'tools/call') instanceCalls.push(params);
+    const result = method === 'tools/list'
+      ? { tools: [{ name: 'state', inputSchema: { type: 'object', properties: {} } }] }
+      : { content: [{ type: 'text', text: `instance 1 ran ${params?.name}` }] };
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 's1' }).end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+  });
+  await new Promise((done) => instance.listen(0, '127.0.0.1', done));
   relay = spawn(process.execPath, [relayPath], {
     env: {
       ...process.env,
       BEDROCK_RELAY_PORT: String(port),
       BEDROCK_RELAY_AUTOLAUNCH: '0',
+      BEDROCK_INSTANCE_PORT: String(instance.address().port),
       BEDROCK_MCP_INJECTOR: join(tmpdir(), 'no-such-injector.exe'),
       LOCALAPPDATA: mkdtempSync(join(tmpdir(), 'relay-test-')),
     },
@@ -46,7 +60,11 @@ before(async () => {
   throw new Error('the relay did not start');
 });
 
-after(() => relay?.kill());
+after(() => {
+  relay?.kill();
+  instance?.close();
+  instance?.closeAllConnections();
+});
 
 const post = (body, headers = {}) =>
   fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
@@ -83,4 +101,30 @@ test('does not launch the game when auto-launch is off', async () => {
   assert.match(reply.result.content[0].text, /does not start it on its own/);
   const status = await (await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'game_status', arguments: {} } })).json();
   assert.match(status.result.content[0].text, /not running/);
+});
+
+const call = async (name, args) => (await (await post({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name, arguments: args } })).json()).result;
+
+test('forwards a call to the isolated instance it names', async () => {
+  const reply = await call('state', { instance: 1, detail: true });
+  assert.equal(reply.content[0].text, 'instance 1 ran state');
+  assert.deepEqual(instanceCalls.at(-1), { name: 'state', arguments: { detail: true } });
+  assert.match((await call('game_status', { instance: 1 })).content[0].text, /instance 1 is running/);
+  assert.match((await call('game_status', {})).content[0].text, /Isolated instances running: 1 \(port \d+\)/);
+  const { result } = await (await post(list)).json();
+  assert.ok(result.tools.find((t) => t.name === 'state').inputSchema.properties.instance);
+});
+
+test('says how to start an instance that is not running and refuses bad targets', async () => {
+  const missing = await call('state', { instance: 9 });
+  assert.equal(missing.isError, true);
+  assert.match(missing.content[0].text, /instance 9 is not running.*launch true/);
+  for (const args of [{ instance: 10 }, { instance: 1.5 }, { instance: '1' }, { instance: 1, edition: 'preview' }])
+    assert.equal((await call('state', args)).isError, true);
+});
+
+test('notices that an instance has closed', async () => {
+  instance.close();
+  instance.closeAllConnections();
+  assert.match((await call('game_status', { instance: 1 })).content[0].text, /instance 1 is not running/);
 });

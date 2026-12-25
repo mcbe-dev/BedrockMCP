@@ -3,6 +3,7 @@ import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +21,20 @@ const EDITIONS = {
   release: { name: 'Minecraft', uri: 'minecraft:', upstream: process.env.BEDROCK_MCP_URL ?? 'http://127.0.0.1:18080/mcp' },
   preview: { name: 'Minecraft Preview', uri: 'minecraft-preview:', upstream: process.env.BEDROCK_PREVIEW_MCP_URL ?? 'http://127.0.0.1:18082/mcp' },
 };
+// Isolated extra instances of Minecraft that start_ai_instance.ps1 starts, by number. Instance 1
+// listens on INSTANCE_PORT, instance 2 on the next port, and so on.
+const MAX_INSTANCES = 9;
+const INSTANCE_PORT = Number(process.env.BEDROCK_INSTANCE_PORT ?? 18083);
+const INSTANCE_LAUNCH_TIMEOUT_MS = 180000;
+const instanceKey = (n) => `instance${n}`;
+const INSTANCES = Object.fromEntries(
+  Array.from({ length: MAX_INSTANCES }, (_, i) => [
+    instanceKey(i + 1),
+    { name: `Minecraft instance ${i + 1}`, number: i + 1, port: INSTANCE_PORT + i, upstream: `http://127.0.0.1:${INSTANCE_PORT + i}/mcp` },
+  ]),
+);
+// Everything a tool call can be forwarded to. Only EDITIONS are polled, launched and injected by the relay.
+const TARGETS = { ...EDITIONS, ...INSTANCES };
 // Optional bearer token MCP clients must send to the relay (Authorization: Bearer <token>).
 const RELAY_TOKEN = process.env.BEDROCK_RELAY_TOKEN ?? '';
 // The payload's auth_token, forwarded upstream: BEDROCK_MCP_TOKEN, else config.json next to the injector.
@@ -55,13 +70,21 @@ const EDITION_PROPERTY = {
   description: `Which game to drive: "release" (Minecraft) or "preview" (Minecraft Preview). Default "${DEFAULT_EDITION}".`,
 };
 
+const INSTANCE_PROPERTY = {
+  type: 'integer',
+  minimum: 0,
+  maximum: MAX_INSTANCES,
+  description: `Which running copy of Minecraft to drive: 0 (default) for the normal game, 1 to ${MAX_INSTANCES} for an isolated extra instance. Start one with game_status, "instance" and "launch" true.`,
+};
+
 const STATUS_TOOL = {
   name: 'game_status',
-  description: 'Report whether Minecraft is running and whether the bedrock-mcp payload is injected and answering, and once it answers, the payload health (version, game build, which parts are ready). It launches Minecraft only when "launch" is true.',
+  description: 'Report whether Minecraft is running and whether the bedrock-mcp payload is injected and answering, and once it answers, the payload health (version, game build, which parts are ready). It launches Minecraft only when "launch" is true. With "instance" it reports or launches an isolated extra instance, which has its own worlds and settings; without, it also lists the instances that are running.',
   inputSchema: {
     type: 'object',
     properties: {
       edition: EDITION_PROPERTY,
+      instance: INSTANCE_PROPERTY,
       launch: { type: 'boolean', description: 'Start the game if it is not running (default false).' },
     },
   },
@@ -74,6 +97,7 @@ const INSTRUCTIONS = [
     ? 'The relay launches Minecraft by itself when a tool is called while it is not running, and injects the payload automatically.'
     : 'The relay does not launch Minecraft by itself; call game_status with launch true to start it. It injects the payload automatically.',
   `Forwarded game tools and game_status take an optional "edition": "release" for Minecraft, "preview" for Minecraft Preview (default "${DEFAULT_EDITION}"). Both can run at once.`,
+  `They also take an optional "instance" (1 to ${MAX_INSTANCES}) to drive isolated extra copies of Minecraft side by side; start each with game_status, "instance" and "launch" true, after the normal game is running.`,
   ...(captureEnabled ? ['Stable window capture takes no arguments and uses only the existing foreground stable game window.'] : []),
 ].join(' ');
 
@@ -89,7 +113,7 @@ const newState = () => ({
   upstreamOk: false,
 });
 
-const states = Object.fromEntries(Object.keys(EDITIONS).map((edition) => [edition, newState()]));
+const states = Object.fromEntries(Object.keys(TARGETS).map((target) => [target, newState()]));
 
 function loadCachedTools() {
   try {
@@ -101,9 +125,9 @@ function loadCachedTools() {
 
 let cachedTools = loadCachedTools();
 
-function withEdition(tool) {
+function withTarget(tool) {
   const schema = tool.inputSchema ?? { type: 'object' };
-  return { ...tool, inputSchema: { ...schema, properties: { ...(schema.properties ?? {}), edition: EDITION_PROPERTY } } };
+  return { ...tool, inputSchema: { ...schema, properties: { ...(schema.properties ?? {}), edition: EDITION_PROPERTY, instance: INSTANCE_PROPERTY } } };
 }
 
 function runInjector(args) {
@@ -157,7 +181,7 @@ async function upstreamPost(edition, body, timeoutMs) {
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
   if (state.upstreamSession) headers['Mcp-Session-Id'] = state.upstreamSession;
   if (UPSTREAM_TOKEN) headers.Authorization = `Bearer ${UPSTREAM_TOKEN}`;
-  return fetch(EDITIONS[edition].upstream, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+  return fetch(TARGETS[edition].upstream, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
 }
 
 async function upstreamInitialize(edition) {
@@ -166,7 +190,7 @@ async function upstreamInitialize(edition) {
     // End the old session so the payload does not keep one per reconnect.
     const headers = { 'Mcp-Session-Id': state.upstreamSession };
     if (UPSTREAM_TOKEN) headers.Authorization = `Bearer ${UPSTREAM_TOKEN}`;
-    await fetch(EDITIONS[edition].upstream, { method: 'DELETE', headers, signal: AbortSignal.timeout(2000) }).catch(() => {});
+    await fetch(TARGETS[edition].upstream, { method: 'DELETE', headers, signal: AbortSignal.timeout(2000) }).catch(() => {});
   }
   state.upstreamSession = '';
   const response = await upstreamPost(edition, {
@@ -261,7 +285,7 @@ async function loop() {
       }
     }
     // Poll quickly while something is starting; slower once every edition is ready or stopped.
-    const settled = Object.values(states).every((state) => state.phase === 'ready' || state.phase === 'stopped');
+    const settled = Object.keys(EDITIONS).every((edition) => ['ready', 'stopped'].includes(states[edition].phase));
     await new Promise((r) => setTimeout(r, settled ? IDLE_POLL_MS : POLL_MS));
   }
 }
@@ -300,26 +324,123 @@ async function waitForReady(edition) {
   return describeState(edition);
 }
 
+// Instances are not polled: the start script injects them, so a call just connects to the port.
+function launchInstance(key) {
+  const state = states[key];
+  const { number, port, name } = INSTANCES[key];
+  if (state.phase === 'launching') return;
+  Object.assign(state, { phase: 'launching', launchedAt: Date.now(), lastError: '' });
+  log(`launching ${name} on port ${port}`);
+  // --no-copy: the relay may run inside a packaged app, whose LOCALAPPDATA the game cannot see.
+  const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, 'start_ai_instance.ps1'),
+    '-Instance', String(number), '-Port', String(port), '-BinDir', dirname(INJECTOR), '-NoCopy'];
+  execFile('powershell.exe', args, { windowsHide: true, timeout: INSTANCE_LAUNCH_TIMEOUT_MS }, (err, stdout, stderr) => {
+    const output = `${stdout ?? ''}${stderr ?? ''}`.trim().replace(/\s+/g, ' ');
+    log(`${name} start script: ${err ? `failed (${err.code ?? err.message})` : 'done'}: ${output}`);
+    if (state.phase === 'launching') state.phase = 'stopped';
+    if (err) state.lastError = (output || err.message).slice(0, 500);
+  });
+}
+
+async function connectInstance(key) {
+  const state = states[key];
+  if (state.upstreamOk && (await listens(INSTANCES[key].port))) return true;
+  state.upstreamOk = false;
+  try {
+    await upstreamInitialize(key);
+    await refreshTools(key);
+    Object.assign(state, { upstreamOk: true, phase: 'ready', lastError: '' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function describeInstance(key) {
+  const state = states[key];
+  const { name, number, port } = INSTANCES[key];
+  if (state.upstreamOk) return { ready: true, text: `${name} is running and its bedrock-mcp payload answers on port ${port}.` };
+  if (state.phase === 'launching')
+    return { ready: false, retry: 15, text: `${name} is starting (${Math.round((Date.now() - state.launchedAt) / 1000)}s).` };
+  const failed = state.lastError ? ` The last start failed: ${state.lastError}` : '';
+  return { ready: false, retry: 0, text: `${name} is not running (nothing answers on port ${port}). Start it with game_status, instance ${number} and launch true.${failed}` };
+}
+
+async function waitForInstance(key) {
+  const deadline = Date.now() + CALL_WAIT_MS;
+  while (!(await connectInstance(key)) && states[key].phase === 'launching' && Date.now() < deadline)
+    await new Promise((r) => setTimeout(r, 1000));
+  return describeInstance(key);
+}
+
+const listens = (port) =>
+  new Promise((done) => {
+    const socket = connect({ host: '127.0.0.1', port });
+    const finish = (open) => {
+      socket.destroy();
+      done(open);
+    };
+    socket.setTimeout(500, () => finish(false));
+    socket.once('connect', () => finish(true)).once('error', () => finish(false));
+  });
+
+async function runningInstances() {
+  const all = Object.values(INSTANCES);
+  const open = await Promise.all(all.map(({ port }) => listens(port)));
+  return all.filter((_, i) => open[i]).map(({ number, port }) => `${number} (port ${port})`);
+}
+
 const textResult = (text, isError = false) => ({ content: [{ type: 'text', text }], isError });
 
 async function callTool(params) {
   if (params?.name === stableCaptureTool.name) return captureWindow(params.arguments);
-  const { edition = DEFAULT_EDITION, ...args } = params?.arguments ?? {};
+  const { edition: editionArg, instance = 0, ...args } = params?.arguments ?? {};
+  if (!Number.isInteger(instance) || instance < 0 || instance > MAX_INSTANCES)
+    return textResult(`"instance" must be a whole number from 0 to ${MAX_INSTANCES}.`, true);
+  if (instance > 0) {
+    if (editionArg !== undefined && editionArg !== 'release') return textResult('Extra instances exist only for the release edition.', true);
+    return callInstance(instanceKey(instance), params, args);
+  }
+  const edition = editionArg ?? DEFAULT_EDITION;
   if (!EDITIONS[edition]) return textResult(`Unknown edition "${edition}". Use one of: ${Object.keys(EDITIONS).join(', ')}.`, true);
   if (params?.name === STATUS_TOOL.name) {
     if (states[edition].phase === 'stopped' && args.launch === true) launchGame(edition);
     const status = describeState(edition);
+    const instances = await runningInstances();
+    if (instances.length) status.text += ` Isolated instances running: ${instances.join(', ')}.`;
     if (!status.ready) return textResult(status.retry ? `${status.text} Call game_status again in about ${status.retry} seconds.` : status.text);
-    try {
-      const health = await upstreamRequest(edition, 'tools/call', { name: 'health', arguments: {} }, 10000);
-      const text = health.result?.content?.find((c) => c.type === 'text')?.text;
-      return textResult(text ? `${status.text}\n${text}` : status.text);
-    } catch {
-      return textResult(status.text);
-    }
+    return withHealth(edition, status.text);
   }
   const status = await waitForReady(edition);
   if (!status.ready) return textResult(status.retry ? `${status.text} Call ${params?.name} again in about ${status.retry} seconds.` : status.text, true);
+  return forward(edition, params, args);
+}
+
+async function callInstance(key, params, args) {
+  if (params?.name === STATUS_TOOL.name) {
+    if (!(await connectInstance(key)) && args.launch === true) launchInstance(key);
+    const status = describeInstance(key);
+    if (status.ready) return withHealth(key, status.text);
+    return textResult(status.retry ? `${status.text} Call game_status again in about ${status.retry} seconds.` : status.text);
+  }
+  const status = await waitForInstance(key);
+  if (!status.ready) return textResult(status.retry ? `${status.text} Call ${params?.name} again in about ${status.retry} seconds.` : status.text, true);
+  return forward(key, params, args);
+}
+
+async function withHealth(target, statusText) {
+  try {
+    const health = await upstreamRequest(target, 'tools/call', { name: 'health', arguments: {} }, 10000);
+    const text = health.result?.content?.find((c) => c.type === 'text')?.text;
+    return textResult(text ? `${statusText}\n${text}` : statusText);
+  } catch {
+    states[target].upstreamOk = false;
+    if (INSTANCES[target]) return textResult(describeInstance(target).text);
+    return textResult(statusText);
+  }
+}
+
+async function forward(edition, params, args) {
   try {
     const reply = await upstreamRequest(edition, 'tools/call', { ...params, arguments: args });
     if (reply.error) return textResult(`bedrock-mcp error: ${reply.error.message ?? JSON.stringify(reply.error)}`, true);
@@ -328,7 +449,7 @@ async function callTool(params) {
     states[edition].upstreamOk = false;
     states[edition].phase = 'connecting';
     log(`forward ${params?.name} to ${edition} failed: ${err.message ?? err}`);
-    return textResult(`The bedrock-mcp payload did not answer (${err.message ?? err}). ${EDITIONS[edition].name} may have closed or restarted; the relay is reconnecting. Call ${params?.name} again in about 5 seconds.`, true);
+    return textResult(`The bedrock-mcp payload did not answer (${err.message ?? err}). ${TARGETS[edition].name} may have closed or restarted; the relay is reconnecting. Call ${params?.name} again in about 5 seconds.`, true);
   }
 }
 
@@ -347,7 +468,7 @@ async function handle(message) {
     case 'ping':
       return reply({});
     case 'tools/list':
-      return reply({ tools: [STATUS_TOOL, ...(captureEnabled ? [stableCaptureTool] : []), ...cachedTools.filter((tool) => tool.name !== stableCaptureTool.name).map(withEdition)] });
+      return reply({ tools: [STATUS_TOOL, ...(captureEnabled ? [stableCaptureTool] : []), ...cachedTools.filter((tool) => tool.name !== stableCaptureTool.name).map(withTarget)] });
     case 'tools/call':
       return reply(await callTool(params));
     default:

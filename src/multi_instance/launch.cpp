@@ -15,6 +15,7 @@
 //      resume and poll until it spins there (loader done, game entry not executed).
 //   3. LoadLibraryW(bedrock_mcp_instance_redirect.dll) via a remote thread; DllMain fails
 //      unless the SHGetKnownFolderPath + user32 foreground-guard hooks install cleanly.
+//      It also holds <root>\instance.lock, so a second game on the same root fails here.
 //   4. Call the exported BedrockMcpRedirectReady function and require return value 1.
 //   5. Restore the original entry bytes and resume the game. Any failure terminates the process.
 // Result lines go to stdout and <root>\launch.log.
@@ -203,7 +204,7 @@ int wmain(int argc, wchar_t** argv)
     DWORD code = 0;
     auto* load_library = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
     if (!remote_call(pi.hProcess, load_library, remote, code, 20000) || code == 0)
-        return fail(pi, L"LoadLibraryW(redirect DLL) failed in the instance");
+        return fail(pi, L"LoadLibraryW(redirect DLL) failed in the instance; another game may be using this root");
 
     // 4. Confirm the redirect hook is installed.
     const std::wstring name = dll.substr(dll.find_last_of(L'\\') + 1);
