@@ -128,17 +128,21 @@ cmake --build --preset relwithdebinfo
 
 Build outputs are generated in `build\relwithdebinfo\`. The injector loads a copy of the DLL from `%LOCALAPPDATA%\BedrockMCP\bin\` (named by its content hash; `--no-copy` loads it in place), so you can rebuild while the game runs; restart the game to load the new build, since a game that already has a build of the payload is not injected again. `ping` reports the payload version (`git describe`, stamped at configure time). For the packet tools, also run `go build` in `tools\packetlog`.
 
-### Isolated second instance (experimental)
+### Isolated extra instances (experimental)
 
-`tools\start_ai_instance.ps1` starts a second Minecraft Bedrock whose `Roaming` and `Local` AppData are redirected to `-Root`, keeps it from taking the foreground, and injects the payload into it on its own port:
+`tools\start_ai_instance.ps1` starts an extra Minecraft Bedrock whose `Roaming` and `Local` AppData are redirected to its own folder, keeps it from taking the foreground, and injects the payload into it on its own port. `-Instance` 1 to 9 picks the folder (`C:\bedrock-mcp-ai\instance<N>`) and the port (18083 for 1, 18084 for 2, and so on); `-Root` and `-Port` override them.
 
 ```powershell
-.\tools\start_ai_instance.ps1 -Root C:\bedrock-mcp-ai\instance1 -BinDir build\relwithdebinfo -Port 18083
+1..3 | ForEach-Object { .\tools\start_ai_instance.ps1 -Instance $_ }
 ```
 
-* Start your primary game first, keep `-Root` outside `AppData`, and connect to `http://127.0.0.1:18083/mcp`. The relay and the injector without `--pid` serve only the primary game.
-* Only `SHGetKnownFolderPath` and the `APPDATA` and `LOCALAPPDATA` variables are redirected. That this covers every file the game writes has not been verified, so back up your worlds first; `redirect.log` in `-Root` lists the redirected calls.
-* Both instances use the PC's Xbox account, so do not join the same server from both.
+Through the relay, every tool takes `instance`: 0 or nothing for the normal game, 1 to 9 for an extra instance. `game_status` with `instance` and `launch: true` starts one, and `game_status` without `instance` lists those that are running. `BEDROCK_INSTANCE_PORT` changes the port of instance 1. Without the relay, connect to `http://127.0.0.1:<port>/mcp`.
+
+* Start your normal game first. The injector without `--pid` finds only that one.
+* From a shell inside a packaged app such as the Claude desktop app, pass `-NoCopy`; the relay always does. The payload in `-BinDir` then cannot be rebuilt while the instance runs.
+* Only `SHGetKnownFolderPath` and the `APPDATA` and `LOCALAPPDATA` variables are redirected. In tests nothing changed in the normal game's folder while an extra instance created a world, but back up your worlds first; `redirect.log` in the instance's folder lists the redirected calls.
+* All instances use the PC's Xbox account, so do not join the same server from two of them.
+* `stop-game.ps1` without `-ProcessId` closes the extra instances too.
 * `-DBEDROCK_MCP_BUILD_MULTI_INSTANCE=OFF` leaves the launcher out of the build.
 
 ## Credits

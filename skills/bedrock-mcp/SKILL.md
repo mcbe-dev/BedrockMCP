@@ -5,7 +5,7 @@ description: Drive Minecraft Bedrock (Windows) through the bedrock MCP server - 
 
 # Bedrock MCP
 
-The bedrock MCP server runs inside `Minecraft.Windows.exe` (injected payload). Tools appear as `mcp__bedrock__<name>`; this file uses the bare names. Through the relay (`http://127.0.0.1:18081/mcp`) the game is launched and injected on the first call; when a tool answers that Minecraft is starting or being injected, wait the seconds it names and call again (`game_status` reports progress). Every tool takes an optional `edition`: `"release"` (Minecraft, the default) or `"preview"` (Minecraft Preview); both can run at once. In Preview the `packet_*` tools have no capture yet (`packet_capture` reports why).
+The bedrock MCP server runs inside `Minecraft.Windows.exe` (injected payload). Tools appear as `mcp__bedrock__<name>`; this file uses the bare names. Through the relay (`http://127.0.0.1:18081/mcp`) the game is launched and injected on the first call; when a tool answers that Minecraft is starting or being injected, wait the seconds it names and call again (`game_status` reports progress). Every tool takes an optional `edition`: `"release"` (Minecraft, the default) or `"preview"` (Minecraft Preview); both can run at once. Through the relay, `instance` 1 to 9 drives isolated extra copies of Minecraft side by side, each with its own worlds and settings: start one with `game_status`, `instance` and `launch: true` after the normal game runs, then pass the same `instance` to every tool. They share one Xbox account, so do not join the same server from two of them. In Preview the `packet_*` tools have no capture yet (`packet_capture` reports why).
 
 ## Work loop
 
